@@ -1,0 +1,851 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Editor y Visualizador de Grafos</title>
+<style>
+  :root{--bg:#0f1724;--panel:#0b1220;--muted:#94a3b8;--accent:#6366f1;--success:#10b981;--warning:#f59e0b;--danger:#ef4444;}
+  body{margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#071024 0%,#0b1220 100%);color:#e6eef8}
+  .app{max-width:1200px;margin:18px auto;padding:14px;display:grid;grid-template-columns:1fr 340px;gap:14px}
+  .panel{background:linear-gradient(180deg, rgba(255,255,255,0.02),transparent);border:1px solid rgba(255,255,255,0.04);padding:12px;border-radius:10px;box-shadow:0 6px 18px rgba(2,6,23,0.6)}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+  header h1{font-size:18px;margin:0}
+  .toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+  button,select,input[type=range],input[type=number] {background:#071229;color:#e6eef8;border:1px solid rgba(255,255,255,0.04);padding:8px 10px;border-radius:8px;cursor:pointer;transition:all 0.2s ease}
+  button:hover{background:#0f1a3a;transform:translateY(-1px)}
+  button.active{background:var(--accent);color:white;box-shadow:0 0 12px rgba(99,102,241,0.3)}
+  button.success{background:var(--success);color:white}
+  button.warning{background:var(--warning);color:white}
+  button.danger{background:var(--danger);color:white}
+  #canvasWrap{background:#061022;height:640px;border-radius:8px;overflow:hidden;border:1px solid rgba(255,255,255,0.03);position:relative}
+  svg{width:100%;height:100%;display:block}
+  .side-section{margin-bottom:12px}
+  pre{background:#071227;padding:8px;border-radius:6px;overflow:auto;color:var(--muted);font-size:13px}
+  .small{font-size:13px;color:var(--muted)}
+  .log{max-height:160px;overflow:auto;background:#071227;padding:8px;border-radius:6px;color:var(--muted)}
+  .edge-item{display:flex;justify-content:space-between;gap:6px;padding:6px 4px;border-bottom:1px dashed rgba(255,255,255,0.02);transition:background 0.2s ease}
+  .edge-item:hover{background:rgba(255,255,255,0.02)}
+  .controls-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  label.small{display:flex;gap:6px;align-items:center}
+  .badge{background:rgba(255,255,255,0.03);padding:6px 8px;border-radius:999px;font-size:12px}
+  .node-highlighted{stroke:#10b981 !important;stroke-width:4 !important;filter:drop-shadow(0 0 8px rgba(16,185,129,0.5))}
+  .edge-highlighted{stroke:#10b981 !important;stroke-width:6 !important;filter:drop-shadow(0 0 8px rgba(16,185,129,0.5))}
+  .node-selected{stroke:#f59e0b !important;stroke-width:4 !important;filter:drop-shadow(0 0 8px rgba(245,158,11,0.5))}
+  .tooltip{position:absolute;background:rgba(0,0,0,0.9);color:white;padding:8px;border-radius:6px;font-size:12px;pointer-events:none;z-index:1000;opacity:0;transition:opacity 0.2s ease}
+  .stats{display:flex;gap:12px;margin-top:8px;font-size:12px}
+  .stat-item{background:rgba(255,255,255,0.03);padding:4px 8px;border-radius:4px}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="panel">
+    <header>
+      <h1>Editor y Visualizador de Grafos</h1>
+      <div class="small">Haz clic para crear nodos. Arrastra para mover. Hover para información.</div>
+    </header>
+
+    <div class="toolbar">
+      <button id="btnAdd" class="active">Añadir nodo</button>
+      <button id="btnConnect">Conectar</button>
+      <button id="btnDelete">Eliminar</button>
+      <label class="small"><input id="chkDirected" type="checkbox"/> Dirigido</label>
+      <label class="small"><input id="chkWeighted" type="checkbox"/> Pesos</label>
+      <input id="weightInput" type="number" value="1" min="1" style="width:68px"/>
+      <button id="btnClear" class="danger">Limpiar</button>
+      <button id="btnExport" class="success">Exportar JSON</button>
+      <button id="btnImport" class="warning">Importar JSON</button>
+      <input type="file" id="fileInput" accept="application/json" style="display:none"/>
+    </div>
+
+    <div id="canvasWrap">
+      <svg id="svg"></svg>
+      <div id="tooltip" class="tooltip"></div>
+    </div>
+
+    <div class="stats">
+      <div class="stat-item">Nodos: <span id="nodeCount">0</span></div>
+      <div class="stat-item">Aristas: <span id="edgeCount">0</span></div>
+      <div class="stat-item">Densidad: <span id="density">0%</span></div>
+    </div>
+
+    <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <select id="algo">
+        <option value="bfs">BFS (no ponderado)</option>
+        <option value="dfs">DFS</option>
+        <option value="dijkstra">Dijkstra (ponderado)</option>
+      </select>
+
+      <div class="controls-row">
+        <button id="btnPrepare">Preparar pasos</button>
+        <button id="btnPrev">◀ Anterior</button>
+        <button id="btnNext">Siguiente ▶</button>
+        <button id="btnPlay">Play ▶</button>
+        <label class="small">Vel: <input id="speed" type="range" min="100" max="1200" value="500"/></label>
+        <div class="badge small" id="status">Estado: listo</div>
+      </div>
+
+      <div style="margin-left:auto;display:flex;gap:6px;align-items:center">
+        <select id="startSelect"></select>
+        <div class="small">→ start</div>
+        <select id="endSelect" style="margin-left:6px"></select>
+        <div class="small">→ end (camino)</div>
+        <button id="btnFindPath">Buscar camino</button>
+      </div>
+    </div>
+
+  </div>
+
+  <aside class="panel">
+    <div class="side-section">
+      <div class="small">Matriz de adyacencia</div>
+      <pre id="matrix">—</pre>
+    </div>
+
+    <div class="side-section">
+      <div class="small">Aristas (doble-clic para eliminar)</div>
+      <div id="edges" style="max-height:120px;overflow:auto"></div>
+    </div>
+
+    <div class="side-section">
+      <div class="small">Consola / Log</div>
+      <div class="log" id="log"></div>
+    </div>
+
+    <div class="side-section">
+      <div class="small">Importar JSON (pega aquí)</div>
+      <textarea id="importArea" style="width:100%;height:86px;background:#071227;color:#e6eef8;border-radius:6px;padding:8px"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button id="btnPasteImport">Importar texto</button>
+        <button id="btnExportBtn">Exportar</button>
+      </div>
+    </div>
+
+  </aside>
+</div>
+
+<script>
+
+const svg = document.getElementById('svg');
+const btnAdd = document.getElementById('btnAdd');
+const btnConnect = document.getElementById('btnConnect');
+const btnDelete = document.getElementById('btnDelete');
+const chkDirected = document.getElementById('chkDirected');
+const chkWeighted = document.getElementById('chkWeighted');
+const weightInput = document.getElementById('weightInput');
+const btnClear = document.getElementById('btnClear');
+const btnExport = document.getElementById('btnExport');
+const btnImport = document.getElementById('btnImport');
+const fileInput = document.getElementById('fileInput');
+const startSelect = document.getElementById('startSelect');
+const endSelect = document.getElementById('endSelect');
+const btnPrepare = document.getElementById('btnPrepare');
+const btnPrev = document.getElementById('btnPrev');
+const btnNext = document.getElementById('btnNext');
+const btnPlay = document.getElementById('btnPlay');
+const status = document.getElementById('status');
+const speedRange = document.getElementById('speed');
+const algoSel = document.getElementById('algo');
+const btnFindPath = document.getElementById('btnFindPath');
+const matrixPre = document.getElementById('matrix');
+const edgesDiv = document.getElementById('edges');
+const logDiv = document.getElementById('log');
+const importArea = document.getElementById('importArea');
+const btnPasteImport = document.getElementById('btnPasteImport');
+const btnExportBtn = document.getElementById('btnExportBtn');
+const tooltip = document.getElementById('tooltip');
+const nodeCount = document.getElementById('nodeCount');
+const edgeCount = document.getElementById('edgeCount');
+const density = document.getElementById('density');
+
+let mode = 'add'; // add | connect | delete
+let nodes = [];   // {id,x,y,label}
+let edges = [];   // {from,to,weight,directed}
+let nextId = 1;
+let selectedForEdge = null;
+let dragging = null;
+let offset = {x:0,y:0};
+let hoveredNode = null;
+
+// For step-by-step execution:
+let steps = []; // each step: {nodesHighlight:Set, edgesHighlight:Set, note:string}
+let stepIndex = -1;
+let playing = false;
+let playTimer = null;
+
+/* ---------------------------
+  Utilidades DOM / SVG
+----------------------------*/
+function ns(tag){ return document.createElementNS('http://www.w3.org/2000/svg', tag); }
+function log(msg){ 
+  const d = document.createElement('div'); 
+  d.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`; 
+  logDiv.prepend(d); 
+}
+function setStatus(t){ status.textContent = 'Estado: ' + t; }
+
+/* ---------------------------
+  Tooltip y interactividad
+----------------------------*/
+function showTooltip(x, y, content) {
+  tooltip.innerHTML = content;
+  tooltip.style.left = x + 10 + 'px';
+  tooltip.style.top = y - 10 + 'px';
+  tooltip.style.opacity = '1';
+}
+
+function hideTooltip() {
+  tooltip.style.opacity = '0';
+}
+
+function updateStats() {
+  nodeCount.textContent = nodes.length;
+  edgeCount.textContent = edges.length;
+  
+  const maxEdges = nodes.length * (nodes.length - 1) / (chkDirected.checked ? 1 : 2);
+  const densityValue = maxEdges > 0 ? (edges.length / maxEdges * 100).toFixed(1) : 0;
+  density.textContent = densityValue + '%';
+}
+
+function getNodeDegree(nodeId) {
+  let degree = 0;
+  edges.forEach(e => {
+    if (e.from === nodeId) degree++;
+    if (e.to === nodeId && !e.directed) degree++;
+  });
+  return degree;
+}
+
+/* ---------------------------
+  Renderizado
+----------------------------*/
+function render(){
+  // limpiar
+  while(svg.firstChild) svg.removeChild(svg.firstChild);
+
+  // dibujar aristas (lines)
+  edges.forEach((e, idx)=>{
+    const a = nodes.find(n=>n.id===e.from);
+    const b = nodes.find(n=>n.id===e.to);
+    if(!a || !b) return;
+
+    const line = ns('line');
+    line.setAttribute('x1', a.x); line.setAttribute('y1', a.y);
+    line.setAttribute('x2', b.x); line.setAttribute('y2', b.y);
+    line.setAttribute('stroke-width', 3);
+    line.setAttribute('stroke', '#94a3b8');
+    line.dataset.idx = idx;
+    line.style.cursor = 'pointer';
+    
+    // Hover en aristas
+    line.addEventListener('mouseenter', (ev) => {
+      if (!playing) {
+        line.setAttribute('stroke', '#6366f1');
+        line.setAttribute('stroke-width', 4);
+        showTooltip(ev.clientX, ev.clientY, 
+          `Arista: ${a.label} → ${b.label}<br>Peso: ${e.weight}<br>Tipo: ${e.directed ? 'Dirigida' : 'No dirigida'}`);
+      }
+    });
+    
+    line.addEventListener('mouseleave', () => {
+      if (!playing) {
+        line.setAttribute('stroke', '#94a3b8');
+        line.setAttribute('stroke-width', 3);
+        hideTooltip();
+      }
+    });
+    
+    svg.appendChild(line);
+
+    if(e.directed){
+      const arrow = ns('polygon');
+      const pts = arrowPoints(a.x,a.y,b.x,b.y);
+      arrow.setAttribute('points', pts);
+      arrow.setAttribute('fill','#94a3b8');
+      svg.appendChild(arrow);
+    }
+    if(chkWeighted.checked){
+      const text = ns('text');
+      text.setAttribute('x', (a.x+b.x)/2);
+      text.setAttribute('y', (a.y+b.y)/2 - 8);
+      text.setAttribute('text-anchor','middle');
+      text.setAttribute('font-size','13');
+      text.setAttribute('fill','#e6eef8');
+      text.textContent = e.weight;
+      svg.appendChild(text);
+    }
+
+    // invisible rect for double click
+    const hit = ns('rect');
+    hit.setAttribute('x', ((a.x+b.x)/2)-12);
+    hit.setAttribute('y', ((a.y+b.y)/2)-16);
+    hit.setAttribute('width', 24);
+    hit.setAttribute('height', 24);
+    hit.setAttribute('fill','transparent');
+    hit.addEventListener('dblclick', ()=>{ 
+      edges.splice(idx,1); 
+      log('Arista eliminada: ' + a.label + ' → ' + b.label); 
+      updateSide(); 
+      render(); 
+    });
+    svg.appendChild(hit);
+  });
+
+  // dibujar nodos
+  nodes.forEach(n=>{
+    const g = ns('g');
+    g.setAttribute('transform', `translate(${n.x},${n.y})`);
+    g.style.cursor = 'pointer';
+
+    const circle = ns('circle');
+    circle.setAttribute('r', 20);
+    circle.setAttribute('fill', '#0f1724');
+    circle.setAttribute('stroke', '#94a3b8');
+    circle.setAttribute('stroke-width', 2);
+    circle.style.transition = 'all 0.2s ease';
+    g.appendChild(circle);
+
+    const text = ns('text');
+    text.setAttribute('x', 0);
+    text.setAttribute('y', 5);
+    text.setAttribute('text-anchor','middle');
+    text.setAttribute('font-size','13');
+    text.textContent = n.label;
+    text.setAttribute('fill','#e6eef8');
+    g.appendChild(text);
+
+    // Hover effects
+    g.addEventListener('mouseenter', (ev) => {
+      if (!dragging && !playing) {
+        circle.setAttribute('stroke', '#6366f1');
+        circle.setAttribute('stroke-width', 3);
+        circle.setAttribute('r', 22);
+        hoveredNode = n.id;
+        
+        const degree = getNodeDegree(n.id);
+        const connections = edges.filter(e => e.from === n.id || e.to === n.id).length;
+        showTooltip(ev.clientX, ev.clientY, 
+          `Nodo: ${n.label}<br>ID: ${n.id}<br>Grado: ${degree}<br>Conexiones: ${connections}`);
+      }
+    });
+
+    g.addEventListener('mouseleave', () => {
+      if (!dragging && !playing && hoveredNode === n.id) {
+        circle.setAttribute('stroke', '#94a3b8');
+        circle.setAttribute('stroke-width', 2);
+        circle.setAttribute('r', 20);
+        hoveredNode = null;
+        hideTooltip();
+      }
+    });
+
+    // events
+    g.addEventListener('mousedown', (ev)=>{
+      ev.stopPropagation();
+      const rect = svg.getBoundingClientRect();
+      dragging = n.id;
+      offset.x = ev.clientX - rect.left - n.x;
+      offset.y = ev.clientY - rect.top - n.y;
+      hideTooltip();
+    });
+
+    g.addEventListener('click', (ev)=>{
+      ev.stopPropagation();
+      if(mode === 'add'){
+        // seleccionar nodo como start
+        const opt = Array.from(startSelect.options).find(o=>o.value==n.id);
+        if(opt) startSelect.value = n.id;
+        log('Nodo inicial seleccionado: ' + n.label);
+      } else if(mode === 'connect'){
+        if(!selectedForEdge){
+          selectedForEdge = n;
+          circle.classList.add('node-selected');
+          log('Origen seleccionado: ' + n.label);
+        } else if(selectedForEdge.id === n.id){
+          selectedForEdge = null;
+          circle.classList.remove('node-selected');
+        } else {
+          // crear arista
+          const weight = chkWeighted.checked ? Number(weightInput.value||1) : 1;
+          const directed = chkDirected.checked;
+          // evitar duplicados exactos
+          if(edges.some(x=>x.from===selectedForEdge.id && x.to===n.id && x.directed===directed)){
+            log('Arista ya existe');
+          } else {
+            edges.push({from:selectedForEdge.id,to:n.id,weight:weight,directed:directed});
+            log(`Añadida: ${selectedForEdge.label} → ${n.label} (w=${weight})`);
+          }
+          // Limpiar selección
+          document.querySelectorAll('.node-selected').forEach(el => el.classList.remove('node-selected'));
+          selectedForEdge = null;
+          updateSide();
+          render();
+        }
+      } else if(mode === 'delete'){
+        // eliminar nodo + aristas
+        const connectedEdges = edges.filter(x=>x.from===n.id || x.to===n.id);
+        nodes = nodes.filter(x=>x.id!==n.id);
+        edges = edges.filter(x=>x.from!==n.id && x.to!==n.id);
+        log(`Nodo eliminado: ${n.label} (${connectedEdges.length} aristas eliminadas)`);
+        updateSide();
+        render();
+      }
+    });
+
+    svg.appendChild(g);
+  });
+
+  updateStats();
+}
+
+/* ---------------------------
+  Helpers: arrow polygon, mouse move
+----------------------------*/
+function arrowPoints(x1,y1,x2,y2){
+  const dx = x2-x1, dy = y2-y1;
+  const len = Math.sqrt(dx*dx+dy*dy) || 1;
+  const ux = dx/len, uy = dy/len;
+  const tipX = x2 - ux*20, tipY = y2 - uy*20; // Ajustado para no solapar con el nodo
+  const baseX = x2 - ux*30, baseY = y2 - uy*30;
+  const leftX = baseX - uy*6, leftY = baseY + ux*6;
+  const rightX = baseX + uy*6, rightY = baseY - ux*6;
+  return `${tipX},${tipY} ${leftX},${leftY} ${rightX},${rightY}`;
+}
+
+svg.addEventListener('mousemove', (ev)=>{
+  if(dragging){
+    const rect = svg.getBoundingClientRect();
+    const n = nodes.find(x=>x.id===dragging);
+    if(!n) return;
+    n.x = Math.max(25, Math.min(rect.width-25, ev.clientX - rect.left - offset.x));
+    n.y = Math.max(25, Math.min(rect.height-25, ev.clientY - rect.top - offset.y));
+    render();
+  }
+});
+
+svg.addEventListener('mouseup', ()=>{ 
+  dragging = null; 
+});
+
+svg.addEventListener('mouseleave', ()=>{ 
+  dragging = null; 
+  hideTooltip();
+});
+
+svg.addEventListener('click', (ev)=>{
+  const rect = svg.getBoundingClientRect();
+  const x = ev.clientX - rect.left;
+  const y = ev.clientY - rect.top;
+  if(mode === 'add'){
+    const id = nextId++;
+    const label = 'N' + id;
+    nodes.push({id:id,x:x,y:y,label:label});
+    log('Añadido nodo ' + label);
+    updateSide();
+    render();
+  } else {
+    // en otros modos, clic en espacio limpia selección temporal
+    if(selectedForEdge) {
+      document.querySelectorAll('.node-selected').forEach(el => el.classList.remove('node-selected'));
+      selectedForEdge = null;
+    }
+  }
+});
+
+/* ---------------------------
+  Controles UI
+----------------------------*/
+btnAdd.onclick = ()=>{ setMode('add'); };
+btnConnect.onclick = ()=>{ setMode('connect'); };
+btnDelete.onclick = ()=>{ setMode('delete'); };
+btnClear.onclick = ()=>{ 
+  if(confirm('¿Estás seguro de que quieres limpiar todo el grafo?')) {
+    nodes=[]; edges=[]; nextId=1; 
+    log('Grafo limpiado completamente'); 
+    updateSide(); 
+    render(); 
+  }
+};
+btnExport.onclick = ()=>{ downloadJSON(); };
+btnImport.onclick = ()=>{ fileInput.click(); };
+fileInput.onchange = (e)=>{
+  const f = e.target.files[0];
+  if(!f) return;
+  const reader = new FileReader();
+  reader.onload = ()=>{ importJSON(reader.result); };
+  reader.readAsText(f);
+};
+
+btnPasteImport.onclick = ()=>{ importArea.value && importJSON(importArea.value); };
+btnExportBtn.onclick = downloadJSON;
+
+function setMode(m){
+  mode = m;
+  // Limpiar selección previa
+  if(selectedForEdge) {
+    document.querySelectorAll('.node-selected').forEach(el => el.classList.remove('node-selected'));
+    selectedForEdge = null;
+  }
+  
+  [btnAdd,btnConnect,btnDelete].forEach(b=>b.classList.remove('active'));
+  if(m==='add') btnAdd.classList.add('active');
+  if(m==='connect') btnConnect.classList.add('active');
+  if(m==='delete') btnDelete.classList.add('active');
+  
+  log(`Modo cambiado a: ${m}`);
+}
+
+/* ---------------------------
+  Side panel (matrices/list)
+----------------------------*/
+function adjacencyList(){
+  const adj = {};
+  nodes.forEach(n=>adj[n.id]=[]);
+  edges.forEach(e=>{
+    adj[e.from].push({to:e.to,weight:e.weight,directed:e.directed});
+    if(!e.directed) adj[e.to].push({to:e.from,weight:e.weight,directed:e.directed});
+  });
+  return adj;
+}
+
+function adjacencyMatrix(){
+  const ids = nodes.map(n=>n.id);
+  const mat = {};
+  ids.forEach(i=>mat[i]={});
+  ids.forEach(i=>ids.forEach(j=>mat[i][j]=0));
+  edges.forEach(e=>{
+    mat[e.from][e.to] = e.weight;
+    if(!e.directed) mat[e.to][e.from] = e.weight;
+  });
+  return {ids,mat};
+}
+
+function updateSide(){
+  // matrix
+  const {ids,mat} = adjacencyMatrix();
+  let s = '    ';
+  ids.forEach(id=> s += (nodes.find(n=>n.id===id).label).padEnd(5,' '));
+  s += '\n';
+  ids.forEach(i=>{
+    s += (nodes.find(n=>n.id===i).label).padEnd(5,' ');
+    ids.forEach(j=> s += String(mat[i][j]).padEnd(5,' '));
+    s += '\n';
+  });
+  matrixPre.textContent = s || '—';
+
+  // edges list
+  edgesDiv.innerHTML = '';
+  edges.forEach((e,idx)=>{
+    const row = document.createElement('div'); row.className='edge-item';
+    const label = document.createElement('div');
+    const a = nodes.find(n=>n.id===e.from); const b = nodes.find(n=>n.id===e.to);
+    label.textContent = `${a?.label||e.from} → ${b?.label||e.to} ${chkWeighted.checked?`(w=${e.weight})`:''}${e.directed? ' dir':''}`;
+    const btn = document.createElement('button'); 
+    btn.textContent='✕'; 
+    btn.style.background = 'var(--danger)';
+    btn.style.color = 'white';
+    btn.style.border = 'none';
+    btn.style.borderRadius = '4px';
+    btn.style.padding = '2px 6px';
+    btn.onclick=()=>{ 
+      edges.splice(idx,1); 
+      log(`Arista eliminada: ${a?.label} → ${b?.label}`);
+      updateSide(); 
+      render(); 
+    };
+    row.appendChild(label); row.appendChild(btn); edgesDiv.appendChild(row);
+  });
+
+  // selects for start/end
+  startSelect.innerHTML=''; endSelect.innerHTML='';
+  nodes.forEach(n=>{
+    const o1 = document.createElement('option'); o1.value = n.id; o1.textContent = n.label;
+    const o2 = o1.cloneNode(true);
+    startSelect.appendChild(o1); endSelect.appendChild(o2);
+  });
+}
+
+/* ---------------------------
+  JSON import/export
+----------------------------*/
+function downloadJSON(){
+  const data = {nodes,edges,nextId};
+  const blob = new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'graph.json'; a.click();
+  URL.revokeObjectURL(url);
+  log('Grafo exportado a graph.json');
+}
+
+function importJSON(text){
+  try{
+    const data = JSON.parse(text);
+    if(!data.nodes || !data.edges) throw new Error('Formato inválido');
+    nodes = data.nodes; edges = data.edges; nextId = data.nextId || (Math.max(0,...nodes.map(n=>n.id))+1);
+    log(`Grafo importado: ${nodes.length} nodos, ${edges.length} aristas`);
+    updateSide(); render();
+  }catch(err){
+    log('Error import: ' + err.message);
+  }
+}
+
+/* ---------------------------
+  Algoritmos: preparar pasos para step-by-step
+----------------------------*/
+function clearSteps(){ steps = []; stepIndex = -1; updateStepUI(); renderStepHighlights(); }
+
+function pushStep(nodesSet, edgesSet, note){
+  steps.push({nodes: new Set(nodesSet), edges: new Set(edgesSet), note:note||''});
+}
+
+function updateStepUI(){
+  document.getElementById('btnPrev').disabled = stepIndex <= 0;
+  document.getElementById('btnNext').disabled = stepIndex >= steps.length-1;
+  document.getElementById('btnPrepare').disabled = playing;
+  setStatus(playing ? 'ejecutando' : (steps.length ? `paso ${stepIndex+1}/${steps.length}` : 'listo'));
+}
+
+function renderStepHighlights(){
+  render();
+  if(stepIndex < 0 || stepIndex >= steps.length) return;
+  const st = steps[stepIndex];
+  
+  // iluminar nodos
+  st.nodes.forEach(id=>{
+    const n = nodes.find(x=>x.id===id);
+    if(!n) return;
+    const g = ns('g'); g.setAttribute('transform', `translate(${n.x},${n.y})`);
+    const circ = ns('circle'); 
+    circ.setAttribute('r', 25); 
+    circ.setAttribute('fill','none'); 
+    circ.setAttribute('stroke', '#10b981'); 
+    circ.setAttribute('stroke-width', 4);
+    circ.style.filter = 'drop-shadow(0 0 8px rgba(16,185,129,0.5))';
+    g.appendChild(circ); svg.appendChild(g);
+  });
+  
+  // iluminar edges
+  st.edges.forEach(k=>{
+    const [f,t] = k.split('-').map(Number);
+    const e = edges.find(x=>x.from===f && x.to===t) || edges.find(x=>x.from===t && x.to===f);
+    if(!e) return;
+    const a = nodes.find(n=>n.id===e.from); const b = nodes.find(n=>n.id===e.to);
+    const line = ns('line');
+    line.setAttribute('x1', a.x); line.setAttribute('y1', a.y);
+    line.setAttribute('x2', b.x); line.setAttribute('y2', b.y);
+    line.setAttribute('stroke-width', 6);
+    line.setAttribute('stroke', '#10b981');
+    line.style.filter = 'drop-shadow(0 0 8px rgba(16,185,129,0.5))';
+    svg.appendChild(line);
+  });
+  
+  // nota
+  if(st.note) log(st.note);
+}
+
+/* Algorithms producing steps */
+function prepareSteps(){
+  clearSteps();
+  const algo = algoSel.value;
+  if(nodes.length===0){ log('No hay nodos para ejecutar algoritmo'); return; }
+  if(algo === 'bfs'){
+    const start = Number(startSelect.value) || nodes[0].id;
+    bfsSteps(start);
+  } else if(algo === 'dfs'){
+    const start = Number(startSelect.value) || nodes[0].id;
+    dfsSteps(start);
+  } else if(algo === 'dijkstra'){
+    const source = Number(startSelect.value) || nodes[0].id;
+    dijkstraSteps(source);
+  }
+  if(steps.length){
+    stepIndex = 0; updateStepUI(); renderStepHighlights();
+    log(`Preparados ${steps.length} pasos para ${algoSel.value.toUpperCase()}`);
+  } else {
+    log('No se generaron pasos para el algoritmo');
+  }
+}
+
+function bfsSteps(start){
+  const adj = adjacencyList();
+  const q = [start];
+  const visited = new Set([start]);
+  pushStep(visited, [], `BFS inicia en ${labelOf(start)}`);
+  while(q.length){
+    const u = q.shift();
+    pushStep([u], [], `Visitando ${labelOf(u)}`);
+    for(const edge of adj[u]){
+      if(!visited.has(edge.to)){
+        visited.add(edge.to);
+        q.push(edge.to);
+        pushStep(visited, [`${u}-${edge.to}`], `Descubierto ${labelOf(edge.to)} desde ${labelOf(u)}`);
+      }
+    }
+  }
+  pushStep(visited, [], 'BFS finalizado');
+}
+
+function dfsSteps(start){
+  const adj = adjacencyList();
+  const visited = new Set();
+  function dfs(u){
+    visited.add(u); pushStep(visited, [], `Visitando ${labelOf(u)}`);
+    for(const edge of adj[u]){
+      if(!visited.has(edge.to)){
+        pushStep(visited, [`${u}-${edge.to}`], `Yendo a ${labelOf(edge.to)}`);
+        dfs(edge.to);
+      }
+    }
+  }
+  dfs(start);
+  pushStep(visited, [], 'DFS finalizado');
+}
+
+function dijkstraSteps(source){
+  const adj = adjacencyList();
+  const dist = {}; const prev = {};
+  nodes.forEach(n=>{ dist[n.id]=Infinity; prev[n.id]=null; });
+  dist[source]=0;
+  const Q = new Set(nodes.map(n=>n.id));
+  pushStep([source], [], `Dijkstra inicia en ${labelOf(source)}`);
+  while(Q.size){
+    let u=null; let best=Infinity;
+    for(const v of Q) if(dist[v] < best){ best = dist[v]; u=v; }
+    if(u===null) break;
+    Q.delete(u);
+    pushStep([u], [], `Tomado nodo con distancia mínima: ${labelOf(u)} (d=${dist[u]})`);
+    for(const e of adj[u]){
+      const alt = dist[u] + (e.weight||1);
+      if(alt < dist[e.to]){
+        dist[e.to] = alt; prev[e.to]=u;
+        pushStep(Object.keys(dist).filter(k=>dist[k]<Infinity).map(Number), [`${u}-${e.to}`], `Relajado: ${labelOf(e.to)} = ${alt} via ${labelOf(u)}`);
+      }
+    }
+  }
+  pushStep(Object.keys(dist).filter(k=>dist[k]<Infinity).map(Number), [], 'Dijkstra finalizado. Distancias: ' + JSON.stringify(dist));
+}
+
+btnPrepare.onclick = prepareSteps;
+btnPrev.onclick = ()=>{
+  if(stepIndex>0) stepIndex--; updateStepUI(); renderStepHighlights();
+};
+btnNext.onclick = ()=>{
+  if(stepIndex < steps.length-1) stepIndex++; updateStepUI(); renderStepHighlights();
+};
+btnPlay.onclick = ()=>{
+  if(playing){ stopPlaying(); } else { startPlaying(); }
+};
+
+function startPlaying(){
+  if(steps.length===0) return;
+  playing = true; btnPlay.textContent = 'Pause ▮▮'; setStatus('ejecutando');
+  playTimer = setInterval(()=>{
+    if(stepIndex < steps.length-1){ stepIndex++; updateStepUI(); renderStepHighlights(); }
+    else { stopPlaying(); }
+  }, Number(speedRange.value));
+}
+
+function stopPlaying(){ 
+  playing = false; 
+  btnPlay.textContent = 'Play ▶'; 
+  clearInterval(playTimer); 
+  updateStepUI(); 
+}
+
+btnFindPath.onclick = ()=>{
+  const s = Number(startSelect.value); const t = Number(endSelect.value);
+  if(!s || !t){ log('Selecciona nodo inicio y fin'); return; }
+  
+  if(chkWeighted.checked){
+    const res = dijkstraForPath(s);
+    if(!res.dist[t] || res.dist[t]===Infinity){ log('No existe camino'); return; }
+    const path = [];
+    let cur = t; while(cur!==null){ path.unshift(cur); cur = res.prev[cur]; }
+    clearSteps();
+    for(let i=0;i<path.length;i++){
+      const nodesSet = path.slice(0,i+1);
+      const edgesSet = [];
+      if(i>0) edgesSet.push(`${path[i-1]}-${path[i]}`);
+      pushStep(nodesSet, edgesSet, `Camino: ${path.map(labelOf).join(' → ')}`);
+    }
+    stepIndex = 0; updateStepUI(); renderStepHighlights();
+    log(`Camino encontrado: ${path.map(labelOf).join(' → ')} (distancia: ${res.dist[t]})`);
+  } else {
+    const res = bfsForPath(s, t);
+    if(!res){ log('No existe camino'); return; }
+    const path = res;
+    clearSteps();
+    for(let i=0;i<path.length;i++){
+      const nodesSet = path.slice(0,i+1);
+      const edgesSet = i>0 ? [`${path[i-1]}-${path[i]}`] : [];
+      pushStep(nodesSet, edgesSet, `Camino: ${path.map(labelOf).join(' → ')}`);
+    }
+    stepIndex = 0; updateStepUI(); renderStepHighlights();
+    log(`Camino encontrado: ${path.map(labelOf).join(' → ')} (${path.length-1} aristas)`);
+  }
+};
+
+function dijkstraForPath(source){
+  const adj = adjacencyList();
+  const dist = {}; const prev = {};
+  nodes.forEach(n=>{ dist[n.id]=Infinity; prev[n.id]=null; });
+  dist[source]=0;
+  const Q = new Set(nodes.map(n=>n.id));
+  while(Q.size){
+    let u=null, best=Infinity;
+    for(const v of Q) if(dist[v] < best){ best = dist[v]; u=v; }
+    if(u===null) break;
+    Q.delete(u);
+    for(const e of adj[u]){
+      const alt = dist[u] + (e.weight||1);
+      if(alt < dist[e.to]){ dist[e.to]=alt; prev[e.to]=u; }
+    }
+  }
+  return {dist,prev};
+}
+
+function bfsForPath(s,t){
+  const adj = adjacencyList();
+  const q=[s]; const prev={}; prev[s]=null; const vis=new Set([s]);
+  while(q.length){
+    const u = q.shift();
+    if(u===t) break;
+    for(const e of adj[u]){
+      if(!vis.has(e.to)){ vis.add(e.to); prev[e.to]=u; q.push(e.to); }
+    }
+  }
+  if(!('' + t in prev) && s !== t) return null;
+  const path=[]; let cur=t;
+  while(cur!==null && cur!==undefined){ path.unshift(cur); cur = prev[cur] ?? null; if(path[0]===s) break; }
+  return path;
+}
+
+function labelOf(id){ const n = nodes.find(x=>x.id===id); return n ? n.label : id; }
+
+updateSide(); render();
+
+algoSel.onchange = ()=>{/* no-op */};
+speedRange.oninput = ()=>{/* no-op */};
+
+btnExportBtn.onclick = downloadJSON;
+
+log('Visualizador de grafos iniciado. Crea nodos, conéctalos y ejecuta algoritmos.');
+
+document.addEventListener('keydown', (e)=>{
+  if(e.key.toLowerCase()==='n'){ setMode('add'); }
+  if(e.key.toLowerCase()==='c'){ setMode('connect'); }
+  if(e.key.toLowerCase()==='d'){ setMode('delete'); }
+  if(e.key === ' ' && steps.length > 0) { 
+    e.preventDefault(); 
+    if(playing) stopPlaying(); else startPlaying(); 
+  }
+});
+
+// Prevenir zoom con scroll
+svg.addEventListener('wheel', (e) => {
+  e.preventDefault();
+});
+
+</script>
+</body>
+</html>
